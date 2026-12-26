@@ -1,0 +1,27 @@
+version: "1"
+sql:
+  queries:
+    - "db/queries/*.sql"
+database:
+  driver: sqlserver
+  dsn_env: MSSQLGEN_DSN
+  default_schema: dbo
+generate:
+  go:
+    package: db
+    output: internal/db
+    runtime: database/sql
+types:
+  nullable: pointer
+  decimal: github.com/shopspring/decimal
+overrides:
+  procedures:
+    dbo.GetCourseSummaryReport:
+      columns:
+        - name: total_courses
+          sql_type: bigint
+          nullable: false
+        - name: avg_price
+          sql_type: decimal
+          nullable: true
+  types: {}

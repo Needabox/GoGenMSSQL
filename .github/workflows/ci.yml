@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Unit Tests & Vet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Unit Tests
+        run: go test -race -cover ./...
+
+      - name: Build CLI
+        run: make build && ./bin/mssqlgen version
+
+  integration-mssql:
+    name: Integration Test (MSSQL 2022)
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "TestPassword_2026"
+          MSSQL_PID: "Developer"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P TestPassword_2026 -C -Q 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Build mssqlgen
+        run: go build -o /tmp/mssqlgen ./cmd/mssqlgen
+
+      - name: Seed example schema on MSSQL 2022
+        run: |
+          docker exec $(docker ps -qf ancestor=mcr.microsoft.com/mssql/server:2022-latest) \
+            /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "TestPassword_2026" -C \
+            -Q "CREATE DATABASE example_db;"
+          docker cp examples/basic/schema.sql $(docker ps -qf ancestor=mcr.microsoft.com/mssql/server:2022-latest):/tmp/schema.sql
+          docker exec $(docker ps -qf ancestor=mcr.microsoft.com/mssql/server:2022-latest) \
+            /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "TestPassword_2026" -C -d example_db -i /tmp/schema.sql
+
+      - name: Run generate, inspect, and offline verify on examples/basic
+        working-directory: examples/basic
+        env:
+          MSSQLGEN_DSN: "sqlserver://sa:TestPassword_2026@localhost:1433?database=example_db&encrypt=disable"
+        run: |
+          /tmp/mssqlgen inspect
+          /tmp/mssqlgen inspect -p dbo.GetCourseByID
+          /tmp/mssqlgen generate
+          unset MSSQLGEN_DSN
+          /tmp/mssqlgen verify
